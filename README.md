@@ -17,5 +17,5 @@ CSV files and gap reports are written to `data/`.
 
 ## Callback page
 
-`callback-page/` is a static page. On Vercel, import this repository and set
-**Root Directory** to `callback-page`.
+`callback-page/` is a static page. The Vercel project `smartapi-callback` deploys it
+from this repository, with **Root Directory** set to `callback-page`.
