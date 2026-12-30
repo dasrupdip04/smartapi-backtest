@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 import pyotp
+import requests
 from dotenv import dotenv_values
 from logzero import logger as sdk_logger
 
@@ -41,6 +42,10 @@ INTERVALS = {
     "ONE_HOUR": (60, 400),
     "ONE_DAY": (None, 2000),
 }
+
+SCRIP_MASTER_URL = (
+    "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
+)
 
 # Session hours used for the intraday gap check.
 SESSION_EXCHANGES = {"NSE", "BSE", "NFO", "BFO"}
@@ -98,13 +103,21 @@ def login():
     return api
 
 
-def find_token(api, exchange, symbol):
-    matches = call(api.searchScrip, exchange, symbol).get("data") or []
-    for item in matches:
-        if item["tradingsymbol"].upper() == symbol.upper():
-            return item["symboltoken"]
-    names = ", ".join(m["tradingsymbol"] for m in matches[:15]) or "none"
-    sys.exit(f"No exact match for {symbol} on {exchange}. Closest: {names}")
+def find_token(exchange, symbol):
+    """Look up the token in Angel One's public instrument list.
+
+    Used instead of searchScrip, which is refused for dormant demat accounts.
+    """
+    try:
+        response = requests.get(SCRIP_MASTER_URL, timeout=120)
+        response.raise_for_status()
+        instruments = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"could not load the instrument list ({type(exc).__name__}); use --token")
+    for item in instruments:
+        if item["exch_seg"] == exchange and item["symbol"].upper() == symbol.upper():
+            return item["token"]
+    sys.exit(f"No exact match for {symbol} on {exchange}.")
 
 
 def chunks(start, end, days):
@@ -181,15 +194,15 @@ def main():
     parser.add_argument("start", type=date.fromisoformat, help="YYYY-MM-DD")
     parser.add_argument("end", type=date.fromisoformat, help="YYYY-MM-DD, inclusive")
     parser.add_argument("--exchange", default="NSE", type=str.upper)
-    parser.add_argument("--token", help="symbol token; skips the symbol search")
+    parser.add_argument("--token", help="symbol token; skips the lookup")
     args = parser.parse_args()
     if args.start > args.end:
         parser.error("start is after end")
 
     os.chdir(ROOT)  # the SDK creates logs/ in the working directory
     api = login()
-    token = args.token or find_token(api, args.exchange, args.symbol)
     try:
+        token = args.token or find_token(args.exchange, args.symbol)
         df = download(api, args.exchange, token, args.interval, args.start, args.end)
         daily_dates = None
         if args.interval != "ONE_DAY":
